@@ -1,0 +1,36 @@
+{
+  "name": "logos_search",
+  "display_name": "Logos FNS",
+  "version": "0.5.4",
+  "type": "ui_qml",
+  "category": "explorer",
+  "description": "Search bar and Storage CID directory for Logos Basecamp",
+  "view": "Main.qml",
+  "icon": "src/icons/icon.png",
+  "dependencies": [],
+  "provides": [],
+  "uses": [],
+  "nix": {
+    "packages": {
+      "build": [],
+      "runtime": []
+    },
+    "external_libraries": [
+      {
+        "name": "logos_fns_contract_ffi",
+        "vendor_path": "lib"
+      }
+    ],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  },
+  "interface": "universal",
+  "main": "logos_search_plugin",
+  "codegen": {
+    "rep": "src/logos_search.rep"
+  }
+}

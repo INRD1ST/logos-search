@@ -1,0 +1,6 @@
+class LogosSearch
+{
+    SLOT(void httpRequest(QString reqId, QString method, QString url, QString body))
+    SIGNAL(responseReady(QString reqId, bool ok, QString body))
+    PROP(QString status="Ready" READONLY)
+}
