@@ -928,7 +928,42 @@ Rectangle {
     }
 
     // ═══ GLOBAL SEARCH ENGINE (UPPERCASE NAMES, ZERO RAW CIDS) ═══
-    function executeGlobalSearch(switchToPage) {
+    property string fnsPendingLookupName: ""
+    property bool fnsPendingLookupGlobal: false
+
+    Timer {
+        id: fnsLiveLookupTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            var target = fnsPendingLookupName
+            var rerunGlobal = fnsPendingLookupGlobal
+            if (!target || !fnsBridgeOnline || fnsRegistry[target]) return
+            fnsHttpJson("GET", "/name/" + encodeURIComponent(target), null, function(ok, data) {
+                if (!ok || !data || !data.success) return
+                var hasRec = data.record && Object.keys(data.record).length > 0
+                var hasAuc = data.auction && Object.keys(data.auction).length > 0
+                if (!hasRec && !hasAuc) return
+                logTerminal("ON-CHAIN FOUND: '" + target + "' synced from LEZ testnet.")
+                var qs = (walletConnected && walletAddress) ? ("?wallet=" + encodeURIComponent(walletAddress)) : ""
+                fnsHttpJson("GET", "/state" + qs, null, function(sok, sdata) {
+                    if (!sok || !sdata) return
+                    applyBridgeState(sdata, false)
+                    if (rerunGlobal) executeGlobalSearch(false, true)
+                })
+            })
+        }
+    }
+
+    function scheduleOnChainLookup(name, rerunGlobal, immediate) {
+        if (!name || !fnsBridgeOnline || fnsRegistry[name]) return
+        fnsPendingLookupName = name
+        fnsPendingLookupGlobal = rerunGlobal
+        fnsLiveLookupTimer.interval = immediate ? 10 : 350
+        fnsLiveLookupTimer.restart()
+    }
+
+    function executeGlobalSearch(switchToPage, skipRemote) {
         var q = globalSearchField.text.trim().toUpperCase()
         lastGlobalQuery = q
         if (switchToPage) activeTab = "search"
@@ -1003,6 +1038,10 @@ Rectangle {
 
         if (q !== "") {
             logTerminal("GLOBAL SEARCH: '" + q + "' returned " + scored.length + (scored.length === 1 ? " match." : " matches."))
+            if (!skipRemote && q.indexOf(" ") === -1 && fnsBridgeOnline && !fnsRegistry[q]) {
+                logTerminal("ON-CHAIN LOOKUP: Querying LEZ testnet for '" + q + "'...")
+                scheduleOnChainLookup(q, true, true)
+            }
         }
     }
 
@@ -1027,6 +1066,9 @@ Rectangle {
             queryTargetType = "NONE"
             queryTransferred = false
             queryTransferCount = 0
+            if (v.state === "available" && v.canonical !== "" && fnsBridgeOnline) {
+                scheduleOnChainLookup(v.canonical, false, false)
+            }
         }
     }
 
