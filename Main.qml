@@ -41,6 +41,7 @@ Rectangle {
     property string walletAccountHex: ""
     property bool walletIsPublic: true
     property string walletBalance: "--"
+    property var walletAccountsList: []
     property bool walletSendBusy: false
     property string walletSendStatus: ""
     property bool walletSendError: false
@@ -167,7 +168,38 @@ Rectangle {
         return mins + "m " + secs + "s LEFT"
     }
 
+    function updateWalletAccounts(acctsObj) {
+        if (!acctsObj || !acctsObj.accounts) return
+        var raw = acctsObj.accounts
+        var parsed = []
+        for (var i = 0; i < raw.length; i++) {
+            var item = raw[i]
+            var addr = item.address || String(item.account_id || "").replace(/^Public\//, "")
+            if (!addr) continue
+            parsed.push({
+                address: addr,
+                balance: item.balance !== undefined ? String(item.balance) : "0",
+                status: item.status || "uninitialized"
+            })
+        }
+        parsed.sort(function(a, b) {
+            return (Number(b.balance) || 0) - (Number(a.balance) || 0)
+        })
+        walletAccountsList = parsed
+    }
+
+    function selectWalletAccount(addr, bal) {
+        if (!addr || addr === walletAddress) return
+        walletAddress = addr
+        walletAccountHex = ""
+        walletBalance = (bal !== undefined && bal !== "") ? (String(bal) + " LEZ") : "--"
+        if (editMode === "manage") closeEditor()
+        logTerminal("WALLET SWITCHED: " + addr + " (" + walletBalance + ")")
+        fnsBridgeSync(false)
+    }
+
     function applyBridgeState(data, verboseLog) {
+        if (data.accounts) updateWalletAccounts(data.accounts)
         fnsBridgeOnline = true
         fnsProgramId = data.program_id_hex || fnsProgramId
         if (data.config) {
@@ -2151,16 +2183,102 @@ Rectangle {
                     }
                 }
 
-                // Reverse-Resolved Primary Identity or Truncated Wallet Address
-                Text {
+                // Multi-Wallet Dropdown Selector (shows Primary ID or active account)
+                Button {
+                    id: walletSelectorBtn
                     visible: walletConnected
-                    text: currentPrimaryName !== ""
-                          ? ("" + currentPrimaryName)
-                          : (walletAddress.substring(0, 12) + "...")
-                    color: okText
-                    font.family: "monospace"
-                    font.pixelSize: 13
-                    font.bold: true
+                    text: (currentPrimaryName !== "" ? currentPrimaryName : (walletAddress.substring(0, 12) + "...")) + " v"
+                    onClicked: {
+                        if (walletSelectorPopup.opened) walletSelectorPopup.close()
+                        else walletSelectorPopup.open()
+                    }
+                    contentItem: Text {
+                        text: parent.text
+                        color: okText
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                        font.bold: true
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        implicitWidth: 164
+                        implicitHeight: 38
+                        color: parent.hovered ? dividerColor : "transparent"
+                        border.color: okText
+                        border.width: 1
+                    }
+
+                    Popup {
+                        id: walletSelectorPopup
+                        y: walletSelectorBtn.height + 4
+                        x: Math.min(0, walletSelectorBtn.width - width)
+                        width: 350
+                        padding: 8
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Rectangle {
+                            color: bgDark
+                            border.color: okText
+                            border.width: 1
+                        }
+                        contentItem: Column {
+                            spacing: 4
+                            Text {
+                                text: "SELECT SIGNING WALLET (" + walletAccountsList.length + ")"
+                                color: accentMain
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                            Repeater {
+                                model: walletAccountsList
+                                delegate: Rectangle {
+                                    width: 334
+                                    height: 34
+                                    property bool isActiveAcc: modelData.address === walletAddress
+                                    color: (isActiveAcc || accMouse.containsMouse) ? dividerColor : "transparent"
+                                    border.color: isActiveAcc ? okText : dividerColor
+                                    border.width: 1
+                                    Row {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 192
+                                            elide: Text.ElideMiddle
+                                            text: (isActiveAcc ? "* " : "  ") + modelData.address
+                                            color: isActiveAcc ? okText : accentMain
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            font.bold: isActiveAcc
+                                        }
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 112
+                                            horizontalAlignment: Text.AlignRight
+                                            text: String(modelData.balance) + " LEZ"
+                                            color: Number(modelData.balance) > 0 ? okText : accentMain
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            font.bold: Number(modelData.balance) > 0
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: accMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            walletSelectorPopup.close()
+                                            selectWalletAccount(modelData.address, modelData.balance)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Button {
