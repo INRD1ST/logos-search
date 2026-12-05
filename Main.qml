@@ -185,7 +185,7 @@ Rectangle {
 
         if (walletConnected && data.balance !== undefined && data.balance !== "--") {
             walletBalance = String(data.balance) + " LEZ"
-            lezSyncStatus = "LOCALNET :3040"
+            lezSyncStatus = (data.network && data.network !== "") ? String(data.network) : "LEZ TESTNET"
         }
 
         var graceMs = Number((fnsChainConfig && fnsChainConfig.grace_period_ms) ? fnsChainConfig.grace_period_ms : 1209600000)
@@ -687,13 +687,13 @@ Rectangle {
                 walletAccountHex = data.default_wallet_hex || ""
                 walletIsPublic = true
                 walletBalance = (data.default_balance !== undefined && data.default_balance !== "--") ? (String(data.default_balance) + " LEZ") : "--"
-                lezSyncStatus = "LOCALNET :3040"
+                lezSyncStatus = (data.network && data.network !== "") ? String(data.network) : "LEZ TESTNET"
                 if (fnsRegistry["AUCTION"] && fnsRegistry["AUCTION"].owner === "FNS_GENESIS_DEPLOYER") {
                     fnsRegistry["AUCTION"].owner = walletAddress
                     fnsRegistry["AUCTION"].originalMinter = walletAddress
                 }
                 walletConnected = true
-                logTerminal("LOCALNET LEZ WALLET CONNECTED: " + walletAddress + " (" + walletBalance + ") | Program " + fnsProgramId.substring(0, 12) + "...")
+                logTerminal("LEZ TESTNET WALLET CONNECTED: " + walletAddress + " (" + walletBalance + ") | Program " + fnsProgramId.substring(0, 12) + "...")
                 fnsBridgeSync(true)
             } else {
                 connectLegacyLezCoreWallet()
