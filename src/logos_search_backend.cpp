@@ -12,8 +12,8 @@
 
 namespace {
 // Updated to public LEZ Testnet URL + Program ID once deployed on Monday Nov 30
-constexpr const char* kDefaultSequencerUrl = "http://127.0.0.1:3040";
-constexpr const char* kDefaultProgramIdHex = "";
+constexpr const char* kDefaultSequencerUrl = "https://testnet.lez.logos.co";
+constexpr const char* kDefaultProgramIdHex = "E4A3k9s8xpCngcUt8MJfsS93Ngrs7BbxhCHzEa4jtGjX";
 
 QString buildRuntimeConfigJson()
 {
