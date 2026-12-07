@@ -2797,8 +2797,7 @@ Rectangle {
                             Text {
                                 text: model.targetType === "NONE"
                                       ? "STATUS: UNROUTED NAMESPACE"
-                                      : ("CONTENT: " + detectFileType(model.filename, model.targetType) +
-                                         (model.filename !== "" ? ("  —  " + model.filename) : ""))
+                                      : ("CONTENT: " + detectFileType(model.filename, model.targetType))
                                 color: model.targetType === "NONE" ? warnBorder : accentMain
                                 font.family: "monospace"
                                 font.pixelSize: 14
@@ -2977,7 +2976,7 @@ Rectangle {
                             }
 
                             Text {
-                                text: "" + viewDomain + (viewFilename !== "" ? ("  [" + viewFilename + "]") : "")
+                                text: "" + viewDomain
                                 color: accentMain
                                 font.family: "monospace"
                                 font.pixelSize: 14
@@ -2997,9 +2996,9 @@ Rectangle {
                     }
 
                     Button {
-                        visible: viewCid !== ""
-                        text: viewTargetType === "WEB2" ? "COPY URL" : "COPY CID"
-                        onClicked: copyText(viewCid, viewTargetType === "WEB2" ? "URL" : "CID")
+                        visible: viewDomain !== ""
+                        text: "COPY NAME"
+                        onClicked: copyText(viewDomain, "NAMESPACE")
                         contentItem: Text {
                             text: parent.text
                             color: accentMain
@@ -3041,7 +3040,7 @@ Rectangle {
                     }
 
                     Button {
-                        visible: viewCid !== ""
+                        visible: viewIsYours && viewCid !== ""
                         text: "EXTERNAL"
                         onClicked: launchExternalFallback()
                         contentItem: Text {
