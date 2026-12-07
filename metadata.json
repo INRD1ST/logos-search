@@ -1,10 +1,10 @@
 {
   "name": "logos_search",
   "display_name": "Logos FNS",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "type": "ui_qml",
   "category": "explorer",
-  "description": "Search bar and Storage CID directory for Logos Basecamp",
+  "description": "Decentralized FNS namespace search, minting, routing, and Storage CID explorer for Logos Basecamp",
   "view": "Main.qml",
   "icon": "src/icons/icon.png",
   "dependencies": [],
@@ -18,7 +18,7 @@
     "external_libraries": [
       {
         "name": "logos_fns_contract_ffi",
-        "vendor_path": "lib"
+        "flake_input": "logos_fns_contract_ffi"
       }
     ],
     "cmake": {
