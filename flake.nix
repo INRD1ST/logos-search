@@ -18,6 +18,10 @@
       url = "github:logos-blockchain/logos-execution-zone/v0.4.1";
       flake = false;
     };
+    wallez-kit = {
+      url = "github:evice-labs/e-wallet-kit/v3.0.0";
+      flake = false;
+    };
   };
 
   outputs = inputs@{
@@ -27,6 +31,7 @@
     logos-blockchain-circuits,
     rust-rapidsnark,
     logos-execution-zone,
+    wallez-kit,
     ...
   }:
     let
@@ -145,10 +150,40 @@
           logos_fns_contract_ffi = ffiFlakeCompat;
         };
       };
+
+      nix-bundle-lgx = logos-module-builder.inputs.nix-bundle-lgx;
+      nix-bundle-logos-module-install = logos-module-builder.inputs.nix-bundle-logos-module-install;
+
+      wrapWallezKit = system: baseSysPkgs:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          extraAttrs = builtins.intersectAttrs {
+            src = null;
+            version = null;
+            lgxAssets = null;
+            meta = null;
+          } baseSysPkgs.default;
+          withWallezKit = (pkgs.runCommand "logos-logos_search-module" {} ''
+            cp -a ${baseSysPkgs.default} $out
+            chmod -R u+w $out
+            rm -rf $out/lib/WallezKit
+            mkdir -p $out/lib/WallezKit
+            cp -r ${wallez-kit}/. $out/lib/WallezKit/
+          '') // extraAttrs;
+        in
+        baseSysPkgs // {
+          default = withWallezKit;
+          lgx = nix-bundle-lgx.bundlers.${system}.default withWallezKit;
+          lgx-portable = nix-bundle-lgx.bundlers.${system}.portable withWallezKit;
+          install = nix-bundle-logos-module-install.bundlers.${system}.dev withWallezKit;
+          install-portable = nix-bundle-logos-module-install.bundlers.${system}.portable withWallezKit;
+        };
+
+      wrappedPackages = builtins.mapAttrs wrapWallezKit (filterSystems raw.packages);
     in
     raw
     // {
-      packages = filterSystems raw.packages;
+      packages = wrappedPackages;
       apps = filterSystems raw.apps;
       devShells = filterSystems raw.devShells;
     }

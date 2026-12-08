@@ -16647,7 +16647,8 @@
           "nixpkgs"
         ],
         "rust-overlay": "rust-overlay_5",
-        "rust-rapidsnark": "rust-rapidsnark"
+        "rust-rapidsnark": "rust-rapidsnark",
+        "wallez-kit": "wallez-kit"
       }
     },
     "rust-overlay": {
@@ -16786,6 +16787,23 @@
         "owner": "logos-blockchain",
         "repo": "logos-blockchain-rust-rapidsnark",
         "rev": "e91187f8ccb5bbfc7bb00dac88169112428da78f",
+        "type": "github"
+      }
+    },
+    "wallez-kit": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796615627,
+        "narHash": "sha256-msq/gLrFpH4P6EAV6ba+c+KozMnJuPmxVPaPRWNf2JA=",
+        "owner": "evice-labs",
+        "repo": "e-wallet-kit",
+        "rev": "e6249ab2c1f628eca59c065e2ecbd5be535f4584",
+        "type": "github"
+      },
+      "original": {
+        "owner": "evice-labs",
+        "ref": "v3.0.0",
+        "repo": "e-wallet-kit",
         "type": "github"
       }
     }

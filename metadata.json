@@ -1,7 +1,7 @@
 {
   "name": "logos_search",
   "display_name": "Logos FNS",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "type": "ui_qml",
   "category": "explorer",
   "description": "Decentralized FNS namespace search, minting, routing, and Storage CID explorer for Logos Basecamp",

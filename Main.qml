@@ -1,6 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import "WallezKit" as WallezKit
 
 Rectangle {
     id: root
@@ -37,6 +38,11 @@ Rectangle {
     // ═══ NAVIGATION & WALLET STATE ═══
     property string activeTab: "terminal" // "terminal" | "search" | "viewer" | "auction"
     property bool walletConnected: false
+    property string walletMode: "local" // "wallez" | "local"
+    property bool wallezEnabled: false
+    property bool wallezOpenOnLoad: false
+    property var wallezPendingPoll: null
+    readonly property var wallezProvider: wallezLoader.item ? wallezLoader.item.provider : null
     property string walletAddress: ""
     property string walletAccountHex: ""
     property bool walletIsPublic: true
@@ -108,7 +114,7 @@ Rectangle {
         }
     }
 
-    function fnsHttpJson(method, endpoint, payload, onDone) {
+    function fnsRawHttpJson(method, endpoint, payload, onDone) {
         var ready = fnsBackendReady || (fnsBackend !== null && typeof logos !== "undefined" && logos.isViewModuleReady && logos.isViewModuleReady("logos_search"))
         if (ready && fnsBackend !== null) {
             fnsBackendReady = true
@@ -125,6 +131,106 @@ Rectangle {
             }
         }
         if (onDone) onDone(false, { error: "C++ FNS backend initializing..." })
+    }
+
+    function describeFnsAction(endpoint, payload, step) {
+        var nm = (payload && payload.name) ? String(payload.name).toUpperCase() : ""
+        if (endpoint === "/mint") return "FNS Mint: " + nm + " (" + (payload.term_months || 12) + " mo)"
+        if (endpoint === "/update-route") return "FNS Update Route: " + nm
+        if (endpoint === "/renew") return "FNS Renew: " + nm + " (" + (payload.term_months || 12) + " mo)"
+        if (endpoint === "/transfer") return "FNS Transfer: " + nm + " -> " + String(payload.new_owner || "").substring(0, 12) + "..."
+        if (endpoint === "/primary-id") return nm ? ("FNS Set Primary ID: " + nm) : "FNS Clear Primary ID"
+        if (endpoint === "/release-auction") return "FNS List Auction: " + nm
+        if (endpoint === "/bid") {
+            if (step === "start_premium_auction") return "FNS Start Auction (Step 1/2): " + nm
+            return "FNS Place Bid: " + nm + " (" + payload.bid_amount + " LEZ)"
+        }
+        if (endpoint === "/settle") return "FNS Settle Auction: " + nm
+        return "FNS Contract Call (" + endpoint + ")"
+    }
+
+    function startWallezApprovalPoll(requestId, desc, meta, onDone) {
+        wallezPendingPoll = {
+            requestId: requestId,
+            desc: desc,
+            meta: meta || null,
+            onDone: onDone || null,
+            attempts: 0
+        }
+        wallezPollTimer.start()
+    }
+
+    function submitWallezContractPost(endpoint, payload, onDone) {
+        var prepPayload = ({})
+        if (payload) {
+            var keys = Object.keys(payload)
+            for (var i = 0; i < keys.length; i++) prepPayload[keys[i]] = payload[keys[i]]
+        }
+        prepPayload.wallet = walletAddress
+        prepPayload.prepare_only = true
+
+        fnsRawHttpJson("POST", endpoint, prepPayload, function(prepOk, prepRes) {
+            if (!prepOk || !prepRes || !prepRes.prepared) {
+                if (onDone) onDone(prepOk, prepRes || { error: "Failed to prepare FNS transaction" })
+                return
+            }
+            var desc = describeFnsAction(endpoint, payload, prepRes.step || "")
+            wallezProvider.proposePubTx(
+                prepRes.mentions || [],
+                prepRes.calldata_hex || "",
+                {
+                    rootIndex: typeof prepRes.root_index === "number" ? prepRes.root_index : 0,
+                    payerId: prepRes.payer_id || walletAddress,
+                    description: desc
+                },
+                function(propRes) {
+                    if (!propRes || !propRes.ok) {
+                        var err = (propRes && propRes.error) ? String(propRes.error) : "Wallez rejected transaction proposal"
+                        if (onDone) onDone(false, { success: false, error: err })
+                        return
+                    }
+                    if (propRes.status === "pending_approval" && propRes.request_id) {
+                        logTerminal("WALLEZ APPROVAL REQUIRED: " + desc + " — confirm in Wallez...")
+                        startWallezApprovalPoll(propRes.request_id, desc, {
+                            endpoint: endpoint,
+                            payload: payload,
+                            step: prepRes.step || ""
+                        }, onDone)
+                        return
+                    }
+                    if (payload && payload.name) {
+                        fnsRawHttpJson("POST", "/index/remember", { name: payload.name }, null)
+                    }
+                    if (onDone) onDone(true, { success: true, tx_hash: propRes.tx_hash || "submitted" })
+                }
+            )
+        })
+    }
+
+    function fnsHttpJson(method, endpoint, payload, onDone) {
+        if (method === "POST" && walletMode === "wallez" && wallezProvider && wallezProvider.isConnected && endpoint !== "/index/remember" && endpoint !== "/account/create") {
+            if (endpoint === "/wallet/send") {
+                var toAddr = payload ? String(payload.to || "") : ""
+                var amt = payload ? String(payload.amount || "") : ""
+                wallezProvider.proposeTransfer(toAddr, amt, function(res) {
+                    if (!res || !res.ok) {
+                        var err = (res && res.error) ? String(res.error) : "Wallez transfer proposal failed"
+                        if (onDone) onDone(false, { success: false, error: err })
+                        return
+                    }
+                    if (res.status === "pending_approval" && res.request_id) {
+                        logTerminal("WALLEZ APPROVAL REQUIRED: Transfer " + amt + " LEZ -> " + toAddr)
+                        startWallezApprovalPoll(res.request_id, "Transfer " + amt + " LEZ", { endpoint: "/wallet/send" }, onDone)
+                        return
+                    }
+                    if (onDone) onDone(true, { success: true, tx_hash: res.tx_hash || "submitted" })
+                })
+                return
+            }
+            submitWallezContractPost(endpoint, payload, onDone)
+            return
+        }
+        fnsRawHttpJson(method, endpoint, payload, onDone)
     }
 
     function csvToAliasesObj(csvStr) {
@@ -194,12 +300,15 @@ Rectangle {
         walletAccountHex = ""
         walletBalance = (bal !== undefined && bal !== "") ? (String(bal) + " LEZ") : "--"
         if (editMode === "manage") closeEditor()
+        if (walletMode === "wallez" && wallezProvider && wallezProvider.isConnected) {
+            wallezProvider.selectAccount((walletIsPublic ? "Public/" : "Private/") + addr)
+        }
         logTerminal("WALLET SWITCHED: " + addr + " (" + walletBalance + ")")
         fnsBridgeSync(false)
     }
 
     function applyBridgeState(data, verboseLog) {
-        if (data.accounts) updateWalletAccounts(data.accounts)
+        if (data.accounts && walletMode !== "wallez") updateWalletAccounts(data.accounts)
         fnsBridgeOnline = true
         fnsProgramId = data.program_id_hex || fnsProgramId
         if (data.config) {
@@ -698,19 +807,43 @@ Rectangle {
         }
     }
 
-    function toggleWallet() {
-        if (walletConnected) {
-            walletConnected = false
-            walletAddress = ""
-            walletAccountHex = ""
-            walletBalance = "--"
-            lezSyncStatus = "--"
-            if (editMode === "manage") closeEditor()
-            logTerminal("LEZ Wallet disconnected.")
-            refreshAll()
-            return
-        }
+    function syncFromWallezAccount(account, isInitial) {
+        var rawId = (account && (account.account_id || account.canonical_address)) || wallezProvider.activeAddress || ""
+        var cleanAddr = String(rawId).replace(/^(Public|Private)\//, "")
+        if (!cleanAddr) return
+        walletMode = "wallez"
+        walletIsPublic = String(rawId).indexOf("Private/") !== 0
+        walletAddress = cleanAddr
+        walletAccountHex = ""
+        walletBalance = (account && account.balance !== undefined && account.balance !== "") ? (String(account.balance) + " LEZ") : "--"
+        lezSyncStatus = "WALLEZ / LEZ TESTNET"
 
+        var wList = []
+        var srcAccts = wallezProvider.accounts || []
+        for (var i = 0; i < srcAccts.length; i++) {
+            var a = srcAccts[i]
+            var aAddr = String(a.account_id || a.canonical_address || "").replace(/^(Public|Private)\//, "")
+            if (aAddr) {
+                wList.push({
+                    address: aAddr,
+                    balance: a.balance !== undefined ? String(a.balance) : "0",
+                    status: "wallez"
+                })
+            }
+        }
+        if (wList.length > 0) walletAccountsList = wList
+
+        if (fnsRegistry["AUCTION"] && fnsRegistry["AUCTION"].owner === "FNS_GENESIS_DEPLOYER") {
+            fnsRegistry["AUCTION"].owner = walletAddress
+            fnsRegistry["AUCTION"].originalMinter = walletAddress
+        }
+        walletConnected = true
+        logTerminal((isInitial ? "WALLEZ CONNECTED: " : "WALLEZ ACCOUNT: ") + walletAddress + " (" + walletBalance + ")")
+        fnsBridgeSync(true)
+    }
+
+    function connectBuiltInFnsWallet() {
+        walletMode = "local"
         fnsHttpJson("GET", "/health", null, function(ok, data) {
             if (ok && data.default_wallet) {
                 fnsBridgeOnline = true
@@ -731,6 +864,53 @@ Rectangle {
                 connectLegacyLezCoreWallet()
             }
         })
+    }
+
+    function toggleWallet() {
+        if (walletConnected) {
+            if (walletMode === "wallez" && wallezProvider && wallezProvider.isConnected) {
+                wallezProvider.disconnect()
+            }
+            wallezPollTimer.stop()
+            wallezPendingPoll = null
+            walletConnected = false
+            walletMode = "local"
+            walletAddress = ""
+            walletAccountHex = ""
+            walletBalance = "--"
+            lezSyncStatus = "--"
+            if (editMode === "manage") closeEditor()
+            logTerminal("Wallet disconnected.")
+            refreshAll()
+            return
+        }
+
+        var hasWallezModule = false
+        if (typeof logos !== "undefined" && typeof logos.callModule === "function") {
+            try {
+                var sdkRaw = logos.callModule("e_wallet_core", "getSdkInfo", [])
+                if (typeof sdkRaw === "string" && sdkRaw.trim().indexOf("{") === 0) {
+                    var sdkObj = JSON.parse(sdkRaw)
+                    if (sdkObj && sdkObj.ok === true) hasWallezModule = true
+                } else if (sdkRaw && typeof sdkRaw === "object" && sdkRaw.ok === true) {
+                    hasWallezModule = true
+                }
+            } catch (e) {
+                hasWallezModule = false
+            }
+        }
+
+        if (hasWallezModule) {
+            if (wallezLoader.item) {
+                wallezLoader.item.openModal()
+            } else {
+                wallezOpenOnLoad = true
+                wallezEnabled = true
+            }
+        } else {
+            logTerminal("Wallez (e_wallet_core) not loaded — using built-in FNS testnet wallet...")
+            connectBuiltInFnsWallet()
+        }
     }
 
     // ═══ SIMILARITY & STORAGE HELPERS ═══
@@ -5572,6 +5752,118 @@ Rectangle {
                 color: walletSendError ? "#D93838" : okText
                 font.family: "monospace"
                 font.pixelSize: 12
+            }
+        }
+    }
+
+    Timer {
+        id: wallezPollTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            var p = wallezPendingPoll
+            if (!p || !p.requestId) {
+                wallezPollTimer.stop()
+                return
+            }
+            p.attempts = (p.attempts || 0) + 1
+            if (p.attempts > 180) {
+                wallezPollTimer.stop()
+                wallezPendingPoll = null
+                if (wallezProvider) wallezProvider.cleanupApprovalEnvelope(p.requestId)
+                if (p.onDone) p.onDone(false, { success: false, error: "Wallez approval timed out" })
+                return
+            }
+            try {
+                var raw = logos.callModule("e_wallet_core", "getRequestStatus", [p.requestId])
+                var st = (typeof raw === "string") ? JSON.parse(raw || "{}") : (raw || ({}))
+                if (!st || !st.status || st.status === "pending_approval" || st.status === "approved") {
+                    return
+                }
+                wallezPollTimer.stop()
+                wallezPendingPoll = null
+                if (wallezProvider) wallezProvider.cleanupApprovalEnvelope(p.requestId)
+
+                if (st.status === "submitted") {
+                    if (p.meta && p.meta.endpoint === "/bid" && p.meta.step === "start_premium_auction") {
+                        logTerminal("WALLEZ STEP 1/2 CONFIRMED — proposing bid tx...")
+                        submitWallezContractPost("/bid", p.meta.payload, p.onDone)
+                        return
+                    }
+                    if (p.meta && p.meta.payload && p.meta.payload.name) {
+                        fnsRawHttpJson("POST", "/index/remember", { name: p.meta.payload.name }, null)
+                    }
+                    if (p.onDone) p.onDone(true, { success: true, tx_hash: st.tx_hash || "submitted" })
+                } else if (st.status === "rejected" || st.status === "cancelled" || st.status === "expired") {
+                    if (p.onDone) p.onDone(false, { success: false, error: "Transaction rejected in Wallez" })
+                } else {
+                    if (p.onDone) p.onDone(false, { success: false, error: st.error || ("Wallez tx status: " + st.status) })
+                }
+            } catch (e) {
+                // Keep polling across transient IPC hiccups
+            }
+        }
+    }
+
+    Loader {
+        id: wallezLoader
+        anchors.fill: parent
+        z: 9999
+        active: wallezEnabled
+        sourceComponent: wallezKitComponent
+        onLoaded: {
+            if (wallezOpenOnLoad && item) {
+                wallezOpenOnLoad = false
+                Qt.callLater(function() {
+                    if (wallezLoader.item) wallezLoader.item.openModal()
+                })
+            }
+        }
+    }
+
+    Component {
+        id: wallezKitComponent
+        Item {
+            anchors.fill: parent
+            property alias provider: innerWallezProvider
+            function openModal() {
+                innerWallezConnectModal.open()
+            }
+
+            WallezKit.Provider {
+                id: innerWallezProvider
+                dappName: "Logos FNS"
+                requestedGrants: ["IdentityRead", "IdentityPropose"]
+                onConnected: function(account) {
+                    syncFromWallezAccount(account, true)
+                }
+                onAccountChanged: function(account) {
+                    syncFromWallezAccount(account, false)
+                }
+                onDisconnected: {
+                    if (walletMode === "wallez" && walletConnected) {
+                        wallezPollTimer.stop()
+                        wallezPendingPoll = null
+                        walletConnected = false
+                        walletMode = "local"
+                        walletAddress = ""
+                        walletAccountHex = ""
+                        walletBalance = "--"
+                        lezSyncStatus = "--"
+                        walletAccountsList = []
+                        if (editMode === "manage") closeEditor()
+                        logTerminal("Wallez disconnected.")
+                        refreshAll()
+                    }
+                }
+                onErrorOccurred: function(method, message) {
+                    if (message) logTerminal("WALLEZ (" + method + "): " + message)
+                }
+            }
+
+            WallezKit.ConnectModal {
+                id: innerWallezConnectModal
+                provider: innerWallezProvider
             }
         }
     }

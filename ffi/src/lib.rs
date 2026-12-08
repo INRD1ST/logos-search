@@ -466,6 +466,7 @@ struct Ctx {
     program_id_str: String,
     index_path: String,
     password: String,
+    prepare_only: bool,
 }
 
 impl Ctx {
@@ -511,6 +512,7 @@ impl Ctx {
             program_id_str,
             index_path,
             password,
+            prepare_only: false,
         })
     }
 
@@ -810,19 +812,67 @@ impl Ctx {
         }
     }
 
+    fn serialize_mention(m: &AccountMention) -> Result<Value, String> {
+        let prog_str = if m.program_account_id == NATIVE_TOKEN_PROGRAM_ID {
+            "native".to_string()
+        } else {
+            m.program_account_id.to_string()
+        };
+        match &m.identity {
+            AccountIdentity::Public(aid) => Ok(json!({
+                "kind": "public",
+                "account_id": aid.to_string(),
+                "program_id": prog_str,
+                "authorizes": m.authorizes,
+            })),
+            AccountIdentity::PublicNoSign(aid) => Ok(json!({
+                "kind": "public_no_sign",
+                "account_id": aid.to_string(),
+                "program_id": prog_str,
+                "authorizes": m.authorizes,
+            })),
+            AccountIdentity::PublicPda { program, seed } => Ok(json!({
+                "kind": "public_pda",
+                "program_id": prog_str,
+                "pda_program": program.to_string(),
+                "seed_hex": hex::encode(seed.as_bytes()),
+                "authorizes": m.authorizes,
+            })),
+            _ => Err("unsupported AccountIdentity variant for Wallez signing".to_string()),
+        }
+    }
+
     fn send_fns_tx(
         &self,
         mentions: Vec<AccountMention>,
         payer: AccountId,
         msg: &Message,
     ) -> Value {
-        let w = match self.open_wallet() {
-            Ok(w) => w,
-            Err(e) => return json!({ "success": false, "error": e }),
-        };
         let encoded = match borsh::to_vec(msg) {
             Ok(b) => b,
             Err(e) => return json!({ "success": false, "error": format!("borsh encode: {e}") }),
+        };
+        if self.prepare_only {
+            let mut serialized = Vec::with_capacity(mentions.len());
+            for m in &mentions {
+                match Self::serialize_mention(m) {
+                    Ok(v) => serialized.push(v),
+                    Err(e) => return json!({ "success": false, "error": e }),
+                }
+            }
+            return json!({
+                "success": true,
+                "prepared": true,
+                "mentions": serialized,
+                "root_index": 0,
+                "payer_id": payer.to_string(),
+                "calldata_hex": hex::encode(&encoded),
+                "program_id": self.program_id.to_string(),
+            });
+        }
+        let w = match self.open_wallet() {
+            Ok(w) => w,
+            Err(e) => return json!({ "success": false, "error": e }),
         };
         let res = get_runtime().block_on(async {
             let tx_hash = w
@@ -895,7 +945,7 @@ fn dispatch_impl(
     body_json: &str,
     config_json: &str,
 ) -> Result<String, String> {
-    let ctx = Ctx::from_config(config_json)?;
+    let mut ctx = Ctx::from_config(config_json)?;
     let (path, query) = match path_and_query.split_once('?') {
         Some((p, q)) => (p, q),
         None => (path_and_query, ""),
@@ -1036,12 +1086,24 @@ fn dispatch_impl(
     if path == "/account/create" {
         return Ok(ctx.create_account().to_string());
     }
+    if path == "/index/remember" {
+        let b: Value = serde_json::from_str(body_json).unwrap_or_else(|_| json!({}));
+        if let Some(nm) = b["name"].as_str() {
+            let up = nm.trim().to_uppercase();
+            if !up.is_empty() {
+                remember_name(&ctx.index_path, &up);
+            }
+        }
+        clear_accounts_cache();
+        return Ok(json!({ "success": true }).to_string());
+    }
 
     let body: Value = if body_json.trim().is_empty() {
         json!({})
     } else {
         serde_json::from_str(body_json).map_err(|e| format!("invalid body_json: {e}"))?
     };
+    ctx.prepare_only = body["prepare_only"].as_bool() == Some(true);
 
     let wallet_str = body["wallet"]
         .as_str()
@@ -1101,7 +1163,7 @@ fn dispatch_impl(
                 }
             };
             let r = ctx.send_fns_tx(mentions, caller, &msg);
-            if r["success"].as_bool() == Some(true) {
+            if r["success"].as_bool() == Some(true) && r["prepared"].as_bool() != Some(true) {
                 remember_name(&ctx.index_path, &nm);
             }
             r
@@ -1122,7 +1184,7 @@ fn dispatch_impl(
                 now_ms: now,
             };
             let r = ctx.send_fns_tx(mentions, caller, &msg);
-            if r["success"].as_bool() == Some(true) {
+            if r["success"].as_bool() == Some(true) && r["prepared"].as_bool() != Some(true) {
                 remember_name(&ctx.index_path, &nm);
             }
             r
@@ -1203,7 +1265,7 @@ fn dispatch_impl(
                 now_ms: now,
             };
             let r = ctx.send_fns_tx(mentions, caller, &msg);
-            if r["success"].as_bool() == Some(true) {
+            if r["success"].as_bool() == Some(true) && r["prepared"].as_bool() != Some(true) {
                 remember_name(&ctx.index_path, &nm);
             }
             r
@@ -1227,7 +1289,7 @@ fn dispatch_impl(
                 now_ms: now,
             };
             let r = ctx.send_fns_tx(mentions, caller, &msg);
-            if r["success"].as_bool() == Some(true) {
+            if r["success"].as_bool() == Some(true) && r["prepared"].as_bool() != Some(true) {
                 remember_name(&ctx.index_path, &nm);
             }
             r
@@ -1256,6 +1318,14 @@ fn dispatch_impl(
                         now_ms: now,
                     },
                 );
+                if start_res["prepared"].as_bool() == Some(true) {
+                    let mut out = start_res;
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("step".into(), json!("start_premium_auction"));
+                        obj.insert("follow_up_action".into(), json!("bid"));
+                    }
+                    return Ok(out.to_string());
+                }
                 if start_res["success"].as_bool() != Some(true) {
                     return Ok(start_res.to_string());
                 }
@@ -1283,7 +1353,7 @@ fn dispatch_impl(
                 now_ms: now_ms(),
             };
             let r = ctx.send_fns_tx(mentions, caller, &msg);
-            if r["success"].as_bool() == Some(true) {
+            if r["success"].as_bool() == Some(true) && r["prepared"].as_bool() != Some(true) {
                 remember_name(&ctx.index_path, &nm);
             }
             r
